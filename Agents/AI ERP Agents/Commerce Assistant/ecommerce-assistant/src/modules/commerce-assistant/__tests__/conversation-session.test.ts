@@ -98,6 +98,29 @@ describe('Commerce assistant tab session continuity', () => {
         expect(readConversationSession(first)).toBeUndefined();
     });
 
+    it('defers only missing-scope activation until an unresolved profile can select its exact saved scope', async () => {
+        const known = await getConversationStorageKeyAsync('known-account-store');
+        const knownOutcome = await getConversationStorageKeyAsync('outcome-known-account-store');
+        const unknown = await getConversationStorageKeyAsync('unknown-account-store');
+        const unknownOutcome = await getConversationStorageKeyAsync('outcome-unknown-account-store');
+        writeConversationSession(
+            known,
+            {
+                responseId: 'saved',
+                lastAssistantTurn: { responseId: 'saved', text: 'Visible saved choice', expiresAt: Date.now() + 3600000 },
+                uncertain: true
+            },
+            knownOutcome
+        );
+        expect(readConversationSession(unknown, unknownOutcome, true)).toBeUndefined();
+        expect(window.sessionStorage.getItem(known as string)).toContain('saved');
+        expect(readConversationSession(known, knownOutcome, true)).toMatchObject({ responseId: 'saved', uncertain: true });
+        // A resolved/default boundary still removes old state and cannot restore it.
+        expect(readConversationSession(unknown, unknownOutcome)).toBeUndefined();
+        expect(readConversationSession(known, knownOutcome)?.responseId).toBeUndefined();
+        expect(readConversationSession(known, knownOutcome)?.uncertain).not.toBe(true);
+    });
+
     it('keeps only a stable outcome warning across locale continuations and clears it at scope boundaries', async () => {
         const english = await getConversationStorageKeyAsync('en-US|shopper|store|endpoint');
         const french = await getConversationStorageKeyAsync('fr-FR|shopper|store|endpoint');

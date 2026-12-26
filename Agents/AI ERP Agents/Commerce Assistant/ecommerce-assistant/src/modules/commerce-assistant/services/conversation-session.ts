@@ -63,18 +63,26 @@ export const getConversationStorageKeyAsync = async (scope: string): Promise<str
     }
 };
 
-export const readConversationSession = (key?: string, outcomeKey?: string): IAssistantSession | undefined => {
+export const readConversationSession = (
+    key?: string,
+    outcomeKey?: string,
+    deferMissingScopeActivation: boolean = false
+): IAssistantSession | undefined => {
     try {
         let uncertain = false;
         if (outcomeKey) {
-            activateSession(outcomeKey, ACTIVE_OUTCOME_KEY);
             const outcome = window.sessionStorage.getItem(outcomeKey);
+            if (!deferMissingScopeActivation || outcome) {
+                activateSession(outcomeKey, ACTIVE_OUTCOME_KEY);
+            }
             uncertain = !!outcome && (JSON.parse(outcome) as IAssistantSession).uncertain === true;
         }
-        if (key) {
+        const value = key ? window.sessionStorage.getItem(key) : undefined;
+        // An unresolved profile lookup must not erase the saved known scope before hydration.
+        // It still reads only its exact requested key; ordinary activation remains the default.
+        if (key && (!deferMissingScopeActivation || value)) {
             activateSession(key);
         }
-        const value = key ? window.sessionStorage.getItem(key) : undefined;
         if (!value) {
             return uncertain ? { uncertain: true } : undefined;
         }

@@ -2,6 +2,11 @@
 
 Adds the Commerce Assistant chat to a Dynamics 365 Commerce **online storefront**.
 
+This guide covers **internal development and test storefronts** under the bundled
+[license](LICENSE): access is limited to employees and consultants, a valid
+Dynamics 365 Commerce subscription is required, and transactions must be simulated
+tests, not actual payments. It does not authorize a public customer deployment.
+
 It reuses your **existing** Commerce Assistant backend, adds **one new API** and changes nothing else.
 
 | | |
@@ -41,6 +46,12 @@ access; the default consumer mode preserves the consumer workflow. Business
 purchases select only organizations, distributors and catalogs returned by
 authorized Commerce tools. Business mode uses the distinct APIM display name
 **Ecommerce Chat Assistant (B2B)**.
+
+The gateway requires current organization/distributor discovery before catalog
+selection. The selected channel/account/catalog is passed as model guidance;
+Commerce enforces entitlement, not a match to this recorded choice. Deterministic
+execution binding requires a separately agreed MCP execution proxy or contract.
+Organizations sharing identical supported selectors cannot be distinguished.
 
 The example configures 100 requests per minute for guests and authenticated
 shoppers, with a separate 100/minute aggregate API budget and a shared
@@ -227,13 +238,14 @@ More: [Manage CSP on Microsoft Learn](https://learn.microsoft.com/en-us/dynamics
 
 ## Step 6 — Test
 
-1. Open the **live storefront** (not the Site Builder preview).
+1. Open the **published internal test storefront** (not the Site Builder preview).
 2. Select the chat button and ask: *"Show me jackets."*
 3. You should see products.
 4. Ask a follow-up and confirm proposed actions through ordinary chat messages.
    There are no technical decision buttons or raw tool arguments. Before
-   purchase, check the actual items, quantities, total, delivery and payment
-   terms; adding an item is not confirmation to place an order.
+   a simulated test purchase, check the items, quantities, total, delivery and
+   payment terms; adding an item is not confirmation to place an order. Use only
+   test payment details and never process an actual transaction.
 
 Start a new chat after upgrading from the old tool-pause workflow. Existing
 conversation handles are intentionally invalidated rather than automatically

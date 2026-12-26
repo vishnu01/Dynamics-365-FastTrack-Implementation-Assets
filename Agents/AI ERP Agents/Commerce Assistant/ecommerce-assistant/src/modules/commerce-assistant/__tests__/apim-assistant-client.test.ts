@@ -7,6 +7,7 @@ import {
     ASSISTANT_REQUEST_TIMEOUT_MS,
     AssistantGatewayError,
     IApimAssistantClientOptions,
+    isSecureEndpoint,
     MAX_MESSAGE_LENGTH,
     sendAssistantMessageAsync
 } from '../services/apim-assistant-client';
@@ -93,6 +94,15 @@ describe('Commerce Assistant gateway authentication', () => {
             expect.objectContaining({ headers: { 'Content-Type': 'application/json', Authorization: 'Bearer invalid' } })
         );
     });
+
+    it.each(['https://user:password@example.test/chat', 'https://user@example.test/chat'])(
+        'rejects URL credentials before fetch for %s',
+        async endpointUrl => {
+            expect(isSecureEndpoint(endpointUrl)).toBe(false);
+            await expect(sendAssistantMessageAsync({ endpointUrl }, 'Hello')).rejects.toThrow();
+            expect(fetchMock).not.toHaveBeenCalled();
+        }
+    );
 
     it('rejects oversized messages without truncating or sending them', async () => {
         await expect(sendAssistantMessageAsync({ endpointUrl: ENDPOINT }, 'x'.repeat(MAX_MESSAGE_LENGTH + 1))).rejects.toThrow(

@@ -242,8 +242,12 @@ export const getAssistantContext = (request: IRequestContext, hasShopperToken: b
 
 export const getAssistantConversationContextKey = (request: IRequestContext, ignoreLocaleCurrency: boolean = false): string => {
     // Keep local reset detection separate from the gateway's request-context allowlist.
-    // Shopper identity is checked separately; profile hydration/renewal is not a store change.
+    // Known account/catalog values isolate persisted continuations. The component separately
+    // preserves a live conversation during initial (unknown-to-known) profile hydration.
     const context = getAssistantContext(request, false);
+    const profile = getProfileContext(request.user, (request as IAssistantRequestContext).storefront);
+    context.AccountNumber = profile.AccountNumber;
+    context.UserCatalogId = profile.UserCatalogId;
     delete context.currentPage;
     delete context.currentProduct;
     delete context.canonicalUrl;
@@ -253,6 +257,7 @@ export const getAssistantConversationContextKey = (request: IRequestContext, ign
         delete context.textDirection;
         delete context.sitePath;
         delete context.routes;
+        delete context.market;
     }
     return JSON.stringify(context);
 };

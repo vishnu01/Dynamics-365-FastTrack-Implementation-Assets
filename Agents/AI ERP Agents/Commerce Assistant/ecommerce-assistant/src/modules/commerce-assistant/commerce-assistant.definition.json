@@ -138,7 +138,7 @@
 		},
 		"conversationUnavailableText": {
 			"comment": "Message shown when a continuation expires; do not encourage replaying a transaction",
-			"value": "This conversation can no longer be continued. Earlier actions may have completed. Check the assistant-managed cart, order or payment before repeating an action. Your transcript has been kept for reference."
+			"value": "This conversation can no longer be continued. Earlier actions may have completed. Check the cart used for this conversation, order or payment before repeating an action. Your transcript has been kept for reference."
 		},
 		"cartRefreshErrorText": {
 			"comment": "A reply was received but the optional shared storefront cart refresh failed",
@@ -146,7 +146,7 @@
 		},
 		"uncertainOutcomeText": {
 			"comment": "A lost response may follow a completed mutation; no automatic retry is safe",
-			"value": "The result could not be confirmed. An action may already have completed. Ask the assistant to check the assistant-managed cart or order, and check any payment, before repeating an action. Do not submit the same order or payment again."
+			"value": "The result could not be confirmed. An action may already have completed. Ask the assistant to check the cart used for this conversation or order, and check any payment, before repeating an action. Do not submit the same order or payment again."
 		},
 		"requestRejectedText": {
 			"comment": "Known pre-execution gateway rejection, distinct from an uncertain transaction",
@@ -154,7 +154,7 @@
 		},
 		"incompleteResponseText": {
 			"comment": "A failed or incomplete response can still contain completed actions; keep its continuation",
-			"value": "The assistant did not finish this request. Some actions may already have completed. This conversation has been kept so you can check the assistant-managed cart, order or payment before repeating anything."
+			"value": "The assistant did not finish this request. Some actions may already have completed. This conversation has been kept so you can check the cart used for this conversation, order or payment before repeating anything."
 		},
 		"notConfiguredText": {
 			"comment": "Message shown to authors when the APIM endpoint is missing or invalid",

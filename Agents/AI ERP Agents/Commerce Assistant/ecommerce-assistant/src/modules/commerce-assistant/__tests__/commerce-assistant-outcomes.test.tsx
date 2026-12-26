@@ -4,6 +4,7 @@
  */
 
 import { getCartState } from '@msdyn365-commerce/global-state';
+import { createHash } from 'crypto';
 import * as React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import CommerceAssistant, { ICommerceAssistantViewProps } from '../commerce-assistant';
@@ -82,6 +83,117 @@ describe('Commerce assistant conversational confirmation and outcomes', () => {
             Object.defineProperty(window, 'crypto', originalCrypto);
         }
     });
+
+    it.each(['account', 'catalog'])('isolates known %s changes but preserves initial hydration', async field => {
+        const props = propsFor(token('shopper'));
+        const renderer = await mount(props);
+        await send(renderer, 'Checkout');
+        const hydrated = propsFor(token('shopper'));
+        Object.assign(hydrated.context.request.user, field === 'account' ? { customerAccountNumber: 'A' } : { catalogId: 10 });
+        await act(async () => renderer.update(<CommerceAssistant {...hydrated} />));
+        expect(JSON.stringify(renderer.toJSON())).toContain('Checkout');
+        await send(renderer, 'Continue');
+        expect(JSON.parse(fetchMock.mock.calls[1][1].body).previous_response_id).toBe('public-1');
+        const changed = propsFor(token('shopper'));
+        Object.assign(changed.context.request.user, field === 'account' ? { customerAccountNumber: 'B' } : { catalogId: 20 });
+        await act(async () => renderer.update(<CommerceAssistant {...changed} />));
+        expect(JSON.stringify(renderer.toJSON())).not.toContain('Checkout');
+        await send(renderer, 'New question');
+        expect(JSON.parse(fetchMock.mock.calls[2][1].body).previous_response_id).toBeUndefined();
+    });
+
+    it('keeps earlier uncertainty visible while pending and when rejecting an oversized draft', async () => {
+        const renderer = await mount(propsFor(token('shopper')));
+        fetchMock.mockRejectedValueOnce(new Error('Lost response'));
+        await send(renderer, 'Place order');
+        await send(renderer, 'x'.repeat(4001));
+        expect(renderer.root.findByProps({ role: 'alert' }).children.join('')).toContain(resources.uncertainOutcomeText);
+        expect(renderer.root.findByProps({ role: 'alert' }).children.join('')).toContain(resources.inputLimitText);
+        fetchMock.mockImplementationOnce(() => new Promise(() => undefined));
+        await send(renderer, 'Check order');
+        expect(renderer.root.findByProps({ role: 'alert' }).children.join('')).toContain(resources.uncertainOutcomeText);
+    });
+
+    it('rejects credential-bearing endpoints before dispatch and shows configuration guidance', async () => {
+        const props = propsFor();
+        props.config.apimChatEndpoint = 'https://user:password@assistant.example.test/chat';
+        const renderer = await mount(props);
+        expect(renderer.root.findByType('input').props.disabled).toBe(true);
+        expect(renderer.root.findByProps({ role: 'alert' }).children.join('')).toBe(resources.notConfiguredText);
+        await send(renderer, 'Hello');
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it.each(['account', 'catalog'])('isolates persisted continuation on a known %s switch and restores hydrated scope', async field => {
+        const persistence = jest.requireActual<typeof import('../services/conversation-session')>('../services/conversation-session');
+        (readConversationSession as jest.Mock).mockImplementation(persistence.readConversationSession);
+        (writeConversationSession as jest.Mock).mockImplementation(persistence.writeConversationSession);
+        const props = propsFor(token('shopper'));
+        const first = await mount(props);
+        await send(first, 'Checkout');
+        const known = propsFor(token('shopper'));
+        Object.assign(known.context.request.user, field === 'account' ? { customerAccountNumber: 'A' } : { catalogId: 10 });
+        await act(async () => first.update(<CommerceAssistant {...known} />));
+        await act(async () => first.unmount());
+        const second = await mount(known);
+        expect(JSON.stringify(second.toJSON())).toContain('Would you like to add');
+        await send(second, 'Continue');
+        expect(JSON.parse(fetchMock.mock.calls[1][1].body).previous_response_id).toBe('public-1');
+        await act(async () => second.unmount());
+        const changed = propsFor(token('shopper'));
+        Object.assign(changed.context.request.user, field === 'account' ? { customerAccountNumber: 'B' } : { catalogId: 20 });
+        const third = await mount(changed);
+        expect(JSON.stringify(third.toJSON())).not.toContain('Would you like to add');
+        await send(third, 'New question');
+        expect(JSON.parse(fetchMock.mock.calls[2][1].body).previous_response_id).toBeUndefined();
+    });
+
+    it.each(['account', 'catalog'])('restores the saved known %s scope after an idle unknown-profile reload hydrates', async field => {
+        const persistence = jest.requireActual<typeof import('../services/conversation-session')>('../services/conversation-session');
+        const sessions: typeof import('../services/conversation-session') = jest.requireMock('../services/conversation-session');
+        const keySpy = jest.spyOn(sessions, 'getConversationStorageKeyAsync').mockImplementation(
+            async scope =>
+                `commerce-assistant:${createHash('sha256')
+                    .update(scope)
+                    .digest('hex')}`
+        );
+        (readConversationSession as jest.Mock).mockImplementation(persistence.readConversationSession);
+        (writeConversationSession as jest.Mock).mockImplementation(persistence.writeConversationSession);
+        try {
+            const known = propsFor(token('shopper'));
+            Object.assign(known.context.request.user, field === 'account' ? { customerAccountNumber: 'A' } : { catalogId: 10 });
+            const first = await mount(known);
+            await send(first, 'Checkout');
+            const saved = (writeConversationSession as jest.Mock).mock.calls.slice(-1)[0];
+            await act(async () => first.unmount());
+            const second = await mount(propsFor(token('shopper')));
+            expect(JSON.stringify(second.toJSON())).not.toContain('Would you like to add');
+            await act(async () => second.update(<CommerceAssistant {...known} />));
+            expect(JSON.stringify(second.toJSON())).toContain('Would you like to add');
+            expect(window.sessionStorage.getItem(saved[0])).toContain('public-1');
+            await send(second, 'Continue');
+            expect(JSON.parse(fetchMock.mock.calls[1][1].body).previous_response_id).toBe('public-1');
+            expect(fetchMock).toHaveBeenCalledTimes(2);
+            await act(async () => second.unmount());
+            const third = await mount(propsFor(token('shopper')));
+            const other = propsFor(token('shopper'));
+            Object.assign(other.context.request.user, field === 'account' ? { customerAccountNumber: 'B' } : { catalogId: 20 });
+            await act(async () => third.update(<CommerceAssistant {...other} />));
+            expect(JSON.stringify(third.toJSON())).not.toContain('Would you like to add');
+            await send(third, 'New question');
+            expect(JSON.parse(fetchMock.mock.calls[2][1].body).previous_response_id).toBeUndefined();
+        } finally {
+            keySpy.mockRestore();
+        }
+    });
+
+    it.each(['uncertainOutcomeText', 'incompleteResponseText', 'conversationUnavailableText'])(
+        'uses cart-mode-neutral recovery resource %s',
+        resource => {
+            expect(resources[resource]).toContain('cart used for this conversation');
+            expect(resources[resource]).not.toContain('assistant-managed cart');
+        }
+    );
 
     it.each([undefined, token('shopper')])('uses an ordinary confirmation turn with no technical controls for %s', async credential => {
         const renderer = await mount(propsFor(credential));
@@ -203,7 +315,7 @@ describe('Commerce assistant conversational confirmation and outcomes', () => {
         });
         await send(renderer, 'Yes, those details are correct');
         expect(renderer.root.findAllByType('pre')).toHaveLength(0);
-        expect(renderer.root.findByProps({ role: 'alert' }).children.join('')).toBe(resources.genericErrorText);
+        expect(renderer.root.findByProps({ role: 'alert' }).children.join('')).toBe(resources.conversationUnavailableText);
         expect(fetchMock).toHaveBeenCalledTimes(2);
         fetchMock.mockResolvedValue(response('new', [message('No transaction replayed')], 'completed'));
         await send(renderer, 'Check the outcome without repeating checkout');
@@ -249,7 +361,7 @@ describe('Commerce assistant conversational confirmation and outcomes', () => {
         expect((writeConversationSession as jest.Mock).mock.calls.slice(-1)[0][1]?.uncertain === true).toBe(prior);
     });
 
-    it.each(['locale', 'currency', 'guest-locale', 'guest-currency', 'shopper', 'store', 'endpoint'])(
+    it.each(['locale', 'currency', 'guest-locale', 'guest-currency', 'market', 'guest-market', 'shopper', 'store', 'endpoint'])(
         'isolates a pending outcome warning across a %s reset',
         async change => {
             let finish: (value: Partial<Response>) => void = () => undefined;
@@ -264,6 +376,9 @@ describe('Commerce assistant conversational confirmation and outcomes', () => {
             if (change.endsWith('currency')) {
                 next.context.request.channel = ({ Currency: 'EUR' } as unknown) as typeof next.context.request.channel;
             }
+            if (change.endsWith('market')) {
+                Object.assign(next.context.request, { market: 'DE' });
+            }
             if (change === 'store') {
                 next.context.request.apiSettings.channelId = 456;
             }
@@ -271,7 +386,7 @@ describe('Commerce assistant conversational confirmation and outcomes', () => {
                 next.config.apimChatEndpoint = 'https://other.example.test/chat';
             }
             await act(async () => renderer.update(<CommerceAssistant {...next} />));
-            const preserve = change.endsWith('locale') || change.endsWith('currency');
+            const preserve = change.endsWith('locale') || change.endsWith('currency') || change.endsWith('market');
             expect(renderer.root.findAllByProps({ role: 'alert' })).toHaveLength(preserve ? 1 : 0);
             if (preserve) {
                 expect(renderer.root.findByProps({ role: 'alert' }).children.join('')).toBe(resources.uncertainOutcomeText);
@@ -311,7 +426,9 @@ describe('Commerce assistant conversational confirmation and outcomes', () => {
         [token('shopper'), 'locale'],
         [token('shopper'), 'currency'],
         [undefined, 'navigation'],
-        [token('shopper'), 'navigation']
+        [token('shopper'), 'navigation'],
+        [undefined, 'market'],
+        [token('shopper'), 'market']
     ])('restores only the warning across a full-page %s / %s change', async (credential, change) => {
         const persistence = jest.requireActual<typeof import('../services/conversation-session')>('../services/conversation-session');
         (readConversationSession as jest.Mock).mockImplementation(persistence.readConversationSession);
@@ -326,6 +443,8 @@ describe('Commerce assistant conversational confirmation and outcomes', () => {
             next.context.request.locale = 'fr-FR';
         } else if (change === 'currency') {
             next.context.request.channel = ({ Currency: 'EUR' } as unknown) as typeof next.context.request.channel;
+        } else if (change === 'market') {
+            Object.assign(next.context.request, { market: 'DE' });
         } else {
             Object.assign(next.context.request, {
                 textDirection: 'rtl',

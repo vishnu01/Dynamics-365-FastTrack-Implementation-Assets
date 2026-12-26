@@ -14,6 +14,12 @@ function Assert-EcommerceHttpsUrl {
         $Value -cnotmatch '\Ahttps://[a-zA-Z0-9.-]+(?::443)?/mcp\?channelId=[1-9][0-9]{0,18}\z')) {
         throw "$Name must be the fixed consumer endpoint https://<host>/mcp?channelId=<positive-online-channel-record-id>."
     }
+    if ($ChannelQuery) {
+        $channel = 0L
+        if (-not [long]::TryParse($uri.Query.Substring('?channelId='.Length), [ref]$channel) -or $channel -le 0) {
+            throw "$Name channelId must be a positive Int64."
+        }
+    }
 }
 
 function Assert-EcommerceConfiguration {
@@ -145,7 +151,8 @@ function Assert-EcommerceConfiguration {
             throw 'Invalid shopper discovery URL, audience or required delegated scope.'
         }
         if ($profile.Contains('policyClaim') -ne $profile.Contains('policy') -or
-            ($profile.Contains('policy') -and ($profile.policyClaim -notin @('tfp', 'acr') -or
+            ($profile.Contains('policy') -and ($profile.policyClaim -isnot [string] -or $profile.policy -isnot [string] -or
+            $profile.policyClaim -cnotin @('tfp', 'acr') -or
             $profile.policy -cnotmatch '\A[A-Za-z0-9_.-]{1,128}\z'))) {
             throw 'Supply both policyClaim (tfp/acr) and policy, or omit both for External ID.'
         }
@@ -230,8 +237,8 @@ function New-EcommerceCapabilityPlan {
         '__PROMPT_HASH__' = $promptHash
         '__MAX_REQUEST_BYTES__' = $(if ($Config.Contains('maxRequestBytes')) { [string]$Config.maxRequestBytes } else { '65536' })
         '__MAX_TOKENS__' = $(if ($Config.Contains('maxOutputTokens')) { [string]$Config.maxOutputTokens } else { '4096' })
-        '__RATE__' = $(if ($Config.Contains('rateLimitCalls')) { [string]$Config.rateLimitCalls } else { '15' })
-        '__AUTH_RATE__' = $(if ($Config.Contains('authenticatedRateLimitCalls')) { [string]$Config.authenticatedRateLimitCalls } elseif ($Config.Contains('rateLimitCalls')) { [string]$Config.rateLimitCalls } else { '15' })
+        '__RATE__' = $(if ($Config.Contains('rateLimitCalls')) { [string]$Config.rateLimitCalls } else { '100' })
+        '__AUTH_RATE__' = $(if ($Config.Contains('authenticatedRateLimitCalls')) { [string]$Config.authenticatedRateLimitCalls } elseif ($Config.Contains('rateLimitCalls')) { [string]$Config.rateLimitCalls } else { '100' })
         '__API_RATE__' = $(if ($Config.Contains('apiRateLimitCalls')) { [string]$Config.apiRateLimitCalls } else { '100' })
         '__MODEL_RATE__' = $(if ($Config.Contains('modelRateLimitCalls')) { [string]$Config.modelRateLimitCalls } else { '100' })
         '__API_RATE_SCOPE__' = Get-EcommerceHash ([Text.Encoding]::UTF8.GetBytes($apiRateScope))

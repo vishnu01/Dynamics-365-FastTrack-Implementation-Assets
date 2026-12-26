@@ -81,6 +81,8 @@ class CommerceAssistant extends React.Component<ICommerceAssistantProps<ICommerc
 
     private readonly _closeButtonRef = React.createRef<HTMLButtonElement>();
 
+    private readonly _newChatRef = React.createRef<HTMLButtonElement>();
+
     private _previousResponseId?: string;
 
     private _shopperToken?: string;
@@ -109,6 +111,8 @@ class CommerceAssistant extends React.Component<ICommerceAssistantProps<ICommerc
 
     private _lastAssistantTurn?: IAssistantTurn;
 
+    private _restoreVersion: number = 0;
+
     public constructor(props: ICommerceAssistantProps<ICommerceAssistantData>) {
         super(props);
 
@@ -135,10 +139,19 @@ class CommerceAssistant extends React.Component<ICommerceAssistantProps<ICommerc
         const shopperIdentity = getAssistantShopperIdentity(shopperToken);
         const contextKey = getAssistantConversationContextKey(this.props.context.request);
         const outcomeScopeKey = getAssistantConversationContextKey(this.props.context.request, true);
+        const previousContext = JSON.parse(this._contextKey) as { AccountNumber?: string; UserCatalogId?: string };
+        const nextContext = JSON.parse(contextKey) as { AccountNumber?: string; UserCatalogId?: string };
+        const hydrated =
+            contextKey !== this._contextKey &&
+            (['AccountNumber', 'UserCatalogId'] as const).every(
+                field => previousContext[field] === nextContext[field] || (!previousContext[field] && !!nextContext[field])
+            ) &&
+            JSON.stringify({ ...previousContext, AccountNumber: undefined, UserCatalogId: undefined }) ===
+                JSON.stringify({ ...nextContext, AccountNumber: undefined, UserCatalogId: undefined });
         this._shopperToken = shopperToken;
         if (
             shopperIdentity !== this._shopperIdentity ||
-            contextKey !== this._contextKey ||
+            (contextKey !== this._contextKey && !hydrated) ||
             prevProps.config.apimChatEndpoint !== this.props.config.apimChatEndpoint ||
             prevProps.config.useStorefrontCart !== this.props.config.useStorefrontCart
         ) {
@@ -160,6 +173,15 @@ class CommerceAssistant extends React.Component<ICommerceAssistantProps<ICommerc
             this._outcomeStorageKey = undefined;
             this._resetTranscript();
             this._restoreConversationAsync(true).catch((): void => undefined);
+        } else if (hydrated) {
+            this._contextKey = contextKey;
+            this._outcomeScopeKey = outcomeScopeKey;
+            const hasLiveConversation =
+                this._requestInFlight || !!this._lastAssistantTurn || this.state.entries.some(entry => entry.role === 'user');
+            if (!hasLiveConversation) {
+                this.setState({ isRestoring: true });
+            }
+            this._restoreConversationAsync(false, hasLiveConversation).catch((): void => undefined);
         }
 
         if (prevState.entries !== this.state.entries && this._transcriptRef.current) {
@@ -216,8 +238,9 @@ class CommerceAssistant extends React.Component<ICommerceAssistantProps<ICommerc
         });
     }
 
-    private async _restoreConversationAsync(reset: boolean): Promise<void> {
+    private async _restoreConversationAsync(reset: boolean, preserve: boolean = false, onRestored?: () => void): Promise<void> {
         const version = this._conversationVersion;
+        const restoreVersion = ++this._restoreVersion;
         const { apimChatEndpoint, useStorefrontCart } = this.props.config;
         const [key, outcomeKey] = await Promise.all([
             getConversationStorageKeyAsync(
@@ -227,17 +250,25 @@ class CommerceAssistant extends React.Component<ICommerceAssistantProps<ICommerc
                 JSON.stringify(['outcome', apimChatEndpoint, useStorefrontCart === true, this._outcomeScopeKey, this._shopperIdentity])
             )
         ]);
-        if (version !== this._conversationVersion) {
+        if (version !== this._conversationVersion || restoreVersion !== this._restoreVersion) {
             return;
         }
         this._storageKey = key;
         this._outcomeStorageKey = outcomeKey;
-        if (reset) {
+        if (preserve) {
+            this._persistConversation();
+        } else if (reset) {
             writeConversationSession(key, this._uncertainOutcome ? { uncertain: true } : undefined, outcomeKey);
         } else {
-            const session = readConversationSession(key, outcomeKey);
+            const profile = JSON.parse(this._contextKey) as { AccountNumber?: string; UserCatalogId?: string };
+            const priorUncertainty = this._uncertainOutcome;
+            const session = readConversationSession(
+                key,
+                outcomeKey,
+                !!this._shopperToken && (!profile.AccountNumber || !profile.UserCatalogId)
+            );
             this._lastAssistantTurn = getRestorableAssistantTurn(session);
-            this._uncertainOutcome = session?.uncertain === true;
+            this._uncertainOutcome = priorUncertainty || session?.uncertain === true;
             this._previousResponseId = this._lastAssistantTurn?.responseId;
             this._guestSessionId = this._shopperToken ? undefined : session?.guestSessionId;
             if (this._lastAssistantTurn) {
@@ -245,11 +276,19 @@ class CommerceAssistant extends React.Component<ICommerceAssistantProps<ICommerc
                     entries: [...this.state.entries, { id: this._nextEntryId++, role: 'assistant', text: this._lastAssistantTurn.text }]
                 });
             }
-            if (session?.uncertain) {
+            if (this._uncertainOutcome) {
                 this.setState({ errorMessage: this.props.resources.uncertainOutcomeText });
             }
+            if (priorUncertainty) {
+                this._persistConversation();
+            }
         }
-        this.setState({ isRestoring: false });
+        await new Promise<void>(resolve => {
+            this.setState({ isRestoring: false }, () => {
+                onRestored?.();
+                resolve();
+            });
+        });
     }
 
     private _persistConversation(): void {
@@ -380,6 +419,7 @@ class CommerceAssistant extends React.Component<ICommerceAssistantProps<ICommerc
                         type='button'
                         className={`${this._className}__new-chat`}
                         onClick={this._onNewChat}
+                        ref={this._newChatRef}
                         disabled={this.state.isSending || this.state.isRestoring}
                     >
                         New chat
@@ -432,13 +472,39 @@ class CommerceAssistant extends React.Component<ICommerceAssistantProps<ICommerc
         if (this._requestInFlight || this.state.isRestoring) {
             return;
         }
+        const focusedButton = this._newChatRef.current;
+        const shouldRestoreFocus = document.activeElement === focusedButton;
+        let movedFocus = false;
+        const trackFocus = (event: FocusEvent): void => {
+            if (event.target !== focusedButton) {
+                movedFocus = true;
+            }
+        };
+        if (shouldRestoreFocus) {
+            document.addEventListener('focusin', trackFocus);
+        }
         this._previousResponseId = undefined;
         this._guestSessionId = undefined;
         this._lastAssistantTurn = undefined;
         this._conversationVersion++;
+        const version = this._conversationVersion;
         this._persistConversation();
         this._resetTranscript();
-        this._restoreConversationAsync(true).catch((): void => undefined);
+        this._restoreConversationAsync(true, false, () => {
+            document.removeEventListener('focusin', trackFocus);
+            if (
+                shouldRestoreFocus &&
+                !movedFocus &&
+                version === this._conversationVersion &&
+                this._inputRef.current &&
+                !this._inputRef.current.disabled &&
+                (document.activeElement === focusedButton || document.activeElement === document.body)
+            ) {
+                this._inputRef.current.focus();
+            }
+        })
+            .finally(() => document.removeEventListener('focusin', trackFocus))
+            .catch((): void => undefined);
     };
 
     private readonly _onInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
@@ -465,7 +531,11 @@ class CommerceAssistant extends React.Component<ICommerceAssistantProps<ICommerc
         }
 
         if (message.length > MAX_MESSAGE_LENGTH) {
-            this.setState({ errorMessage: this.props.resources.inputLimitText });
+            this.setState({
+                errorMessage: this._uncertainOutcome
+                    ? `${this.props.resources.uncertainOutcomeText} ${this.props.resources.inputLimitText}`
+                    : this.props.resources.inputLimitText
+            });
             return;
         }
 
@@ -479,7 +549,7 @@ class CommerceAssistant extends React.Component<ICommerceAssistantProps<ICommerc
             inputValue: '',
             isSending: true,
             canStartNewChat: false,
-            errorMessage: undefined
+            errorMessage: this._uncertainOutcome ? this.props.resources.uncertainOutcomeText : undefined
         }));
 
         this._sendToApimAsync(message).catch((): void => undefined);
@@ -580,7 +650,9 @@ class CommerceAssistant extends React.Component<ICommerceAssistantProps<ICommerc
                 this._persistConversation();
             }
             const rejectionMessage =
-                error instanceof AssistantGatewayError && [409, 429, 503].includes(error.status)
+                error instanceof AssistantGatewayError && error.status === 409
+                    ? resources.conversationUnavailableText
+                    : error instanceof AssistantGatewayError && [429, 503].includes(error.status)
                     ? resources.genericErrorText
                     : resources.requestRejectedText;
             this.setState({

@@ -96,7 +96,8 @@ export const isSecureEndpoint = (endpointUrl?: string): boolean => {
     }
 
     try {
-        return new URL(endpointUrl).protocol.toLowerCase() === 'https:';
+        const url = new URL(endpointUrl);
+        return url.protocol.toLowerCase() === 'https:' && !url.username && !url.password;
     } catch {
         return false;
     }

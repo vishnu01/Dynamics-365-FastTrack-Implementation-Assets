@@ -131,6 +131,24 @@ describe('Commerce Assistant context provider', () => {
         expect(getAssistantConversationContextKey({ ...request, apiSettings: { ...request.apiSettings, channelId: 123 } })).not.toBe(key);
     });
 
+    it('isolates known account and catalog scopes without selecting other profile fields', () => {
+        const key = getAssistantConversationContextKey(request);
+        expect(getAssistantConversationContextKey({ ...request, user: { ...request.user, customerAccountNumber: 'other' } })).not.toBe(key);
+        expect(getAssistantConversationContextKey({ ...request, user: { ...request.user, catalogId: '20' } })).not.toBe(key);
+        expect(getAssistantConversationContextKey({ ...request, user: { ...request.user, emailAddress: 'other@example.test' } })).toBe(key);
+        expect(key).not.toContain('shopper-token');
+        expect(key).not.toContain('shopper@example.test');
+    });
+
+    it('excludes only market presentation changes from the outcome scope', () => {
+        const changed = { ...request, market: 'DE' };
+        expect(getAssistantConversationContextKey(changed)).not.toBe(getAssistantConversationContextKey(request));
+        expect(getAssistantConversationContextKey(changed, true)).toBe(getAssistantConversationContextKey(request, true));
+        expect(
+            getAssistantConversationContextKey({ ...changed, user: { ...request.user, customerAccountNumber: 'other' } }, true)
+        ).not.toBe(getAssistantConversationContextKey(request, true));
+    });
+
     it('uses issuer and subject for local continuity, never token expiry or signature bytes', () => {
         const token = (iss: string, sub: string, exp: number): string => `header.${btoa(JSON.stringify({ iss, sub, exp }))}.signature`;
         const key = getAssistantShopperIdentity(token('issuer', 'shopper', 1));
